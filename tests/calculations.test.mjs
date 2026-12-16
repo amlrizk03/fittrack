@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+// Load the pure modules without modifying Expo's package module mode.
+const calcSource=fs.readFileSync(new URL('../utils/calculations.js',import.meta.url),'utf8');
+const calcURL='data:text/javascript;base64,'+Buffer.from(calcSource).toString('base64');
+const c=await import(calcURL);
+const badgeSource=fs.readFileSync(new URL('../constants/badges.js',import.meta.url),'utf8').replace("'../utils/calculations'",JSON.stringify(calcURL));
+const b=await import('data:text/javascript;base64,'+Buffer.from(badgeSource).toString('base64'));
+const point={latitude:0,longitude:0,timestamp:1000};
+const loc=(latitude,accuracy=5,timestamp=5000)=>({coords:{latitude,longitude:0,accuracy},timestamp});
+test('Haversine: same point and known equatorial degree',()=>{assert.equal(c.haversine(point,point),0);assert.ok(Math.abs(c.haversine(point,{latitude:0,longitude:1})-111194.9266)<0.1);});
+test('GPS: accuracy boundary, missing accuracy and invalid coordinates',()=>{assert.equal(c.kabulEdilenNokta(null,loc(0,26),'Yürüyüş'),null);assert.equal(c.kabulEdilenNokta(null,loc(0,null),'Yürüyüş'),null);assert.equal(c.kabulEdilenNokta(null,loc(91),'Yürüyüş'),null);assert.ok(c.kabulEdilenNokta(null,loc(0,25),'Yürüyüş'));});
+test('GPS: less than 3m noise and reversed timestamps rejected',()=>{assert.equal(c.kabulEdilenNokta(point,loc(0.00001),'Yürüyüş'),null);assert.equal(c.kabulEdilenNokta(point,loc(0.0001,5,1000),'Yürüyüş'),null);});
+test('GPS: type-specific max speeds',()=>{const location=loc(0.0004);assert.equal(c.kabulEdilenNokta(point,location,'Yürüyüş'),null);assert.ok(c.kabulEdilenNokta(point,location,'Koşu'));assert.ok(c.kabulEdilenNokta(point,loc(0.0008),'Bisiklet'));assert.equal(c.kabulEdilenNokta(point,loc(0.01),'Bisiklet'),null);});
+test('GPS: a new segment never adds paused displacement',()=>{const result=c.kabulEdilenNokta(null,loc(40),'Yürüyüş');assert.equal(result.meters,0);});
+test('Time, calories and zero duration speed',()=>{assert.equal(c.sureFormatla(3661),'01:01:01');assert.equal(c.hizHesapla(10,0),0);assert.equal(c.kaloriHesapla('Koşu',600),90);});
+test('Streak ignores duplicate dates and handles month/year boundaries',()=>{const records=['2025-12-30','2025-12-31','2026-01-01','2026-01-01','2026-01-03'].map(date=>({date}));assert.equal(c.enUzunSeri(records),3);});
+test('Badge thresholds include historic goal snapshots',()=>{const records=[{date:'2026-01-01',steps:4000,goalAtSave:4000,distance:42.195}];const earned=b.kazanilabilirRozetler(records).map(x=>x.id);assert.deepEqual(earned,['first_activity','daily_goal','distance_5km','marathon']);});
+test('Active week requires seven consecutive days',()=>{const records=['01','02','03','04','05','06','07'].map(d=>({date:`2026-01-${d}`,steps:0,distance:0}));assert.ok(b.kazanilabilirRozetler(records).some(x=>x.id==='streak_7'));assert.ok(!b.kazanilabilirRozetler(records.filter((_,i)=>i!==3)).some(x=>x.id==='streak_7'));});
+test('Manual validation rejects NaN, future, impossible dates, fractional steps and cycling steps',()=>{const base={type:'Yürüyüş',steps:1,duration:60,distance:1,date:'2026-01-01'};assert.equal(c.aktiviteDogrula(base),base);for(const patch of [{steps:NaN},{steps:1.5},{duration:0},{distance:-1},{date:'2026-02-30'},{date:'2099-01-01'},{type:'Bisiklet',steps:5}])assert.throws(()=>c.aktiviteDogrula({...base,...patch}));});
+test('Empty totals and last seven dates',()=>{assert.deepEqual(c.toplamHesapla([]),{steps:0,duration:0,distance:0,calories:0});assert.equal(c.sonGunler(7,new Date('2026-01-01T12:00:00'))[0],'2025-12-26');});
+test('Theme text pairs meet WCAG 4.5:1 contrast on pastel surfaces',async()=>{
+  const source=fs.readFileSync(new URL('../constants/theme.js',import.meta.url),'utf8');
+  const {COLORS:C}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+  const luminance=hex=>{const a=hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);return a[0]*0.2126+a[1]*0.7152+a[2]*0.0722;};
+  const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
+  for(const fg of ['text','muted','primary','accentText'])for(const bg of ['surface','background','lavender','blue','rose','peach'])assert.ok(contrast(C[fg],C[bg])>=4.5,`${fg} on ${bg}`);
+  for(const bg of ['surface','background','sage','peach','sky','sand'])assert.ok(contrast(C.text,C[bg])>=7,`body text on ${bg}`);
+  for(const bg of ['primary','secondary','danger'])assert.ok(contrast(C.white,C[bg])>=4.5);
+});

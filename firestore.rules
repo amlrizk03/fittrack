@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function validProfile() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['name','email','dailyGoal','reminderEnabled','reminderHour','reminderMinute'])
+        && d.name is string && d.name.size() <= 60
+        && d.email is string
+        && d.dailyGoal is int && d.dailyGoal >= 100 && d.dailyGoal <= 100000
+        && d.reminderEnabled is bool
+        && d.reminderHour is int && d.reminderHour >= 0 && d.reminderHour <= 23
+        && d.reminderMinute is int && d.reminderMinute >= 0 && d.reminderMinute <= 59;
+    }
+    function validActivity() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['type','steps','duration','distance','date','route','goalAtSave','stepSource','distanceSource','calories','speed','startedAt','note','createdAt'])
+        && d.keys().hasOnly(['type','steps','duration','distance','date','route','goalAtSave','stepSource','distanceSource','calories','speed','startedAt','note','createdAt','updatedAt'])
+        && d.type in ['Yürüyüş','Koşu','Bisiklet']
+        && d.steps is int && d.steps >= 0 && d.steps <= 200000
+        && (d.type != 'Bisiklet' || d.steps == 0)
+        && d.duration is int && d.duration > 0 && d.duration <= 86400
+        && d.distance is number && d.distance >= 0 && d.distance <= 1000
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.route is list && d.route.size() <= 3000
+        && d.goalAtSave is int && d.goalAtSave >= 100 && d.goalAtSave <= 100000
+        && d.stepSource in ['manual','pedometer','none']
+        && d.distanceSource in ['manual','gps']
+        && d.calories is int && d.calories >= 0 && d.calories <= 12960
+        && d.speed is number && d.speed >= 0
+        && d.startedAt is number
+        && d.note is string && d.note.size() <= 300
+        && d.createdAt is timestamp;
+    }
+    match /users/{uid} {
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && validProfile();
+      match /activities/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validActivity();
+      }
+      match /achievements/{badgeId} {
+        allow read: if owner(uid);
+        allow create: if owner(uid)
+          && badgeId in ['first_activity','daily_goal','distance_5km','streak_3','streak_7','marathon']
+          && request.resource.data.keys().hasOnly(['name','earnedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.earnedAt == request.time;
+      }
+    }
+  }
+}
